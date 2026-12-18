@@ -1,0 +1,29 @@
+# Python 缓存、虚拟环境与包构建
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.egg-info/
+
+# PyInstaller 构建产物
+build/
+dist/
+*.spec
+
+# 进度、设计与草稿文档（按仓库规范不追踪 Git）
+doc/
+
+# 编辑器与系统临时文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 运行日志、本地备份与截图等非必要文件
+*.log
+*.dat
+*.tmp
+_screenshot.png

@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WinTool | 浏览器分屏与音视频控制</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="app-shell">
+
+        <!-- 顶栏：左侧 pywebview-drag-region 可拖动，右侧控制键独立不触发拖拽 -->
+        <header class="title-bar">
+            <div class="title-bar-left pywebview-drag-region">
+                <span class="brand-badge" aria-hidden="true">
+                    <svg class="brand-mark" width="13" height="13" viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="2.1">
+                        <rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/>
+                        <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/>
+                        <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/>
+                        <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/>
+                    </svg>
+                </span>
+                <h1 class="title-wordmark">WinTool</h1>
+                <span class="title-caption">浏览器分屏</span>
+            </div>
+            <div class="title-bar-right">
+                <span class="memory-pill" id="memory-pill" data-level="normal"
+                      title="系统实时剩余物理内存（低于 1.5GB 红色预警）">内存 --</span>
+                <div class="title-sep" aria-hidden="true"></div>
+                <button type="button" class="btn-win-ctrl" id="btn-toggle-orientation"
+                        aria-label="切换上下分栏布局" title="切换上下 / 左右分栏">
+                    <svg id="orientation-icon" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="16" rx="2"/>
+                        <line x1="3" y1="12" x2="21" y2="12"/>
+                    </svg>
+                </button>
+                <div class="title-sep" aria-hidden="true"></div>
+                <button type="button" class="btn-win-ctrl" id="btn-minimize-app"
+                        aria-label="最小化窗口" title="最小化">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                        <line x1="5" y1="12" x2="19" y2="12"/>
+                    </svg>
+                </button>
+                <button type="button" class="btn-win-ctrl btn-win-close" id="btn-close-app"
+                        aria-label="退出程序" title="退出">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                        <line x1="6" y1="6" x2="18" y2="18"/>
+                        <line x1="18" y1="6" x2="6" y2="18"/>
+                    </svg>
+                </button>
+            </div>
+        </header>
+
+        <!-- 快捷操作栏（收起状态下完整保留） -->
+        <div class="action-bar" role="toolbar" aria-label="浏览器窗口快捷控制">
+            <div class="action-bar-status">
+                <span class="selection-readout" id="selected-count" role="status" aria-live="polite" aria-atomic="true">未选窗口</span>
+                <span class="target-readout" id="target-monitor-tag">显示器 1</span>
+            </div>
+
+            <div class="action-bar-controls">
+                <button type="button" class="btn btn-cta" id="btn-arrange"
+                        aria-label="一键排列窗口" title="按当前排版模式排列选中窗口">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                         stroke-width="1.75" aria-hidden="true">
+                        <rect x="3" y="3" width="7.5" height="7.5" rx="1.2"/>
+                        <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.2"/>
+                        <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.2"/>
+                        <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.2"/>
+                    </svg>
+                    <span>排列</span>
+                </button>
+
+                <button type="button" class="btn btn-tool" id="btn-restore"
+                        aria-label="还原上一次排列" title="撤销并还原上一次排列">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                         stroke-width="1.5" aria-hidden="true">
+                        <polyline points="3 7 3 13 9 13"/>
+                        <path d="M4.5 16.5A8.5 8.5 0 1 0 6.5 6.8L3 10.5"/>
+                    </svg>
+                </button>
+
+                <div class="toolbar-sep" aria-hidden="true"></div>
+
+                <button type="button" class="btn btn-tool" id="btn-play"
+                        aria-label="播放选中浏览器媒体" title="播放">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                         stroke-width="1.5" aria-hidden="true">
+                        <polygon points="7,5 19,12 7,19" fill="currentColor" stroke-linejoin="round"/>
+                    </svg>
+                </button>
+                <button type="button" class="btn btn-tool" id="btn-pause"
+                        aria-label="暂停选中浏览器媒体" title="暂停">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                         stroke-width="1.5" aria-hidden="true">
+                        <rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/>
+                        <rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/>
+                    </svg>
+                </button>
+                <button type="button" class="btn btn-tool" id="btn-mute"
+                        aria-label="静音" title="静音" aria-pressed="false">
+                    <svg id="mute-icon" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                    </svg>
+                </button>
+
+                <div class="toolbar-sep" aria-hidden="true"></div>
+
+                <button type="button" class="btn btn-tool btn-danger" id="btn-close"
+                        aria-label="关闭选中窗口" title="批量关闭选中窗口">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                         stroke-width="1.5" aria-hidden="true">
+                        <line x1="6" y1="6" x2="18" y2="18"/>
+                        <line x1="18" y1="6" x2="6" y2="18"/>
+                    </svg>
+                </button>
+
+                <div class="toolbar-sep" aria-hidden="true"></div>
+
+                <button type="button" class="btn btn-tool" id="btn-toggle-panel"
+                        aria-label="收起工作台" title="收起为悬浮条"
+                        aria-expanded="true" aria-controls="config-panel">
+                    <svg id="toggle-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                        <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+
+        <!-- 主体工作台：支持左右 / 上下切换与中线拖动调节比例 -->
+        <main class="workspace" id="config-panel" data-orientation="horizontal">
+
+            <!-- 配置栏：目标显示器与排版方式 -->
+            <aside class="sidebar" id="sidebar" aria-label="显示器与排版配置">
+                <section class="sidebar-group" aria-labelledby="monitor-heading">
+                    <div class="group-header">
+                        <h2 class="group-title" id="monitor-heading">目标显示器</h2>
+                        <button type="button" class="btn btn-mini-link" id="btn-toggle-all-monitors" hidden
+                                title="同时勾选或取消所有已排布显示器进行统一媒体控制">全控</button>
+                    </div>
+                    <div class="monitors-list" id="monitors-container">
+                        <p class="empty-state">检测显示器中</p>
+                    </div>
+                </section>
+
+                <section class="sidebar-group sidebar-card" aria-labelledby="layout-heading">
+                    <div class="group-header">
+                        <h2 class="group-title" id="layout-heading">排版方式</h2>
+                        <span class="layout-meta" id="layout-preview-meta">自动</span>
+                    </div>
+
+                    <!-- 三种分屏排版模式切换 -->
+                    <div class="segmented mode-segmented" id="layout-mode-segmented"
+                         role="group" aria-label="选择分屏排版模式">
+                        <button type="button" class="seg-btn is-active" data-mode="grid" aria-pressed="true">网格</button>
+                        <button type="button" class="seg-btn" data-mode="master-left" aria-pressed="false">左主右副</button>
+                        <button type="button" class="seg-btn" data-mode="master-top" aria-pressed="false">上主下副</button>
+                    </div>
+
+                    <!-- 实时分屏示意图 -->
+                    <div class="layout-preview-frame" aria-hidden="true">
+                        <div class="layout-preview-grid" id="layout-preview-grid"></div>
+                    </div>
+
+                    <div class="layout-controls">
+                        <!-- 网格模式：行列参数 -->
+                        <div class="field-row" id="grid-controls-group">
+                            <div class="field">
+                                <label for="select-rows">行数</label>
+                                <select id="select-rows" class="select-control">
+                                    <option value="0" selected>自动</option>
+                                    <option value="1">1 行</option>
+                                    <option value="2">2 行</option>
+                                    <option value="3">3 行</option>
+                                    <option value="4">4 行</option>
+                                </select>
+                            </div>
+                            <div class="field">
+                                <label for="select-cols">列数</label>
+                                <select id="select-cols" class="select-control">
+                                    <option value="0" selected>自动</option>
+                                    <option value="1">1 列</option>
+                                    <option value="2">2 列</option>
+                                    <option value="3">3 列</option>
+                                    <option value="4">4 列</option>
+                                    <option value="5">5 列</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- 主副分屏模式：主窗占比滑块 -->
+                        <div class="field" id="master-ratio-group" hidden>
+                            <div class="field-label-row">
+                                <label for="input-main-ratio">主窗占比</label>
+                                <output id="main-ratio-value" class="mono-value" for="input-main-ratio">60%</output>
+                            </div>
+                            <input type="range" id="input-main-ratio" class="range-control" min="40" max="80" value="60" step="5">
+                        </div>
+
+                        <div class="field">
+                            <div class="field-label-row">
+                                <label for="input-gap">窗口间距</label>
+                                <output id="gap-value" class="mono-value" for="input-gap">8 px</output>
+                            </div>
+                            <input type="range" id="input-gap" class="range-control" min="0" max="32" value="8" step="2">
+                        </div>
+                    </div>
+                </section>
+            </aside>
+
+            <!-- 可拖动分栏分隔条（双击恢复默认比例） -->
+            <div class="workspace-resizer" id="workspace-resizer"
+                 role="separator" aria-orientation="vertical"
+                 aria-label="拖动调整分栏比例" title="拖动调整分栏比例（双击重置）"
+                 tabindex="0"></div>
+
+            <!-- 浏览器窗口列表区 -->
+            <section class="window-pane" aria-labelledby="windows-heading">
+                <div class="pane-header">
+                    <div class="pane-title-group">
+                        <h2 class="pane-title" id="windows-heading">浏览器窗口</h2>
+                        <span class="pane-count" id="windows-total-count">0</span>
+                    </div>
+                    <div class="pane-actions">
+                        <button type="button" class="btn btn-quiet" id="btn-reset-arranged" hidden
+                                title="清除所有窗口的已排布状态标记">重置标记</button>
+                        <button type="button" class="btn btn-quiet" id="btn-select-all">全选</button>
+                        <button type="button" class="btn btn-quiet" id="btn-select-none">清空</button>
+                        <button type="button" class="btn btn-x-filter" id="btn-x-filter"
+                                aria-pressed="false" aria-label="编号窗口过滤"
+                                title="X 编号过滤：一键仅保留含字母+数字编号的窗口 (Ctrl+Shift+X)">X</button>
+                        <button type="button" class="btn btn-icon-sm btn-backup-trigger" id="btn-backup-drawer"
+                                aria-label="崩溃恢复记录与隐私开关" title="崩溃恢复记录与隐私开关">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                                 stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                            </svg>
+                            <span class="backup-dot" id="backup-indicator-dot" hidden aria-hidden="true"></span>
+                        </button>
+                        <button type="button" class="btn btn-icon-sm" id="btn-refresh"
+                                aria-label="刷新显示器与浏览器窗口列表" title="刷新显示器与窗口">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                                 stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                                <path d="M21 3v5h-5"/>
+                                <path d="M20.49 15A9 9 0 1 1 18.36 6.64L21 8"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 搜索与排布状态三态筛选 -->
+                <div class="pane-toolbar">
+                    <search class="search-box" aria-label="过滤浏览器窗口">
+                        <label for="search-input" class="visually-hidden">搜索浏览器窗口</label>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                             stroke="currentColor" stroke-width="1.5" class="search-icon" aria-hidden="true">
+                            <circle cx="11" cy="11" r="7.5"/>
+                            <line x1="20" y1="20" x2="16.5" y2="16.5"/>
+                        </svg>
+                        <input type="search" id="search-input" placeholder="过滤标题、浏览器或显示器"
+                               autocomplete="off" spellcheck="false">
+                    </search>
+
+                    <div class="filter-bar">
+                        <div class="segmented" id="filter-segmented" role="group" aria-label="按排布状态筛选">
+                            <button type="button" class="seg-btn is-active" data-filter="all" aria-pressed="true">
+                                全部 <span class="seg-count" id="count-all">0</span>
+                            </button>
+                            <button type="button" class="seg-btn" data-filter="unarranged" aria-pressed="false">
+                                未排布 <span class="seg-count" id="count-unarranged">0</span>
+                            </button>
+                            <button type="button" class="seg-btn" data-filter="arranged" aria-pressed="false">
+                                <span id="label-arranged-tab">屏1已排</span> <span class="seg-count" id="count-arranged">0</span>
+                            </button>
+                        </div>
+                        <span class="filter-hint" id="filter-hint"></span>
+                    </div>
+                </div>
+
+                <!-- 窗口列表 -->
+                <div class="windows-list-container">
+                    <div class="windows-list" id="windows-container" role="group"
+                         aria-labelledby="windows-heading">
+                        <p class="empty-state">扫描浏览器窗口中</p>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- 8 方向无边框窗口自由缩放边缘热区 -->
+    <div class="win-resize-handles" id="win-resize-handles" aria-hidden="true">
+        <div class="win-resize-handle edge-n" data-edge="n"></div>
+        <div class="win-resize-handle edge-s" data-edge="s"></div>
+        <div class="win-resize-handle edge-e" data-edge="e"></div>
+        <div class="win-resize-handle edge-w" data-edge="w"></div>
+        <div class="win-resize-handle corner-nw" data-edge="nw"></div>
+        <div class="win-resize-handle corner-ne" data-edge="ne"></div>
+        <div class="win-resize-handle corner-sw" data-edge="sw"></div>
+        <div class="win-resize-handle corner-se" data-edge="se" title="拖动调整窗口大小"></div>
+    </div>
+
+    <!-- 崩溃恢复记录与隐私开关弹窗 -->
+    <dialog id="backup-dialog" closedby="any" aria-labelledby="backup-dialog-title">
+        <div class="backup-header">
+            <div>
+                <h1 class="dialog-title" id="backup-dialog-title">崩溃恢复与隐私保护</h1>
+                <p class="backup-subtitle" id="backup-summary">正在读取本地加密记录...</p>
+            </div>
+            <button type="button" class="btn-win-ctrl" id="btn-close-backup-dialog"
+                    aria-label="关闭恢复面板" title="关闭">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                     stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                    <line x1="6" y1="6" x2="18" y2="18"/>
+                    <line x1="18" y1="6" x2="6" y2="18"/>
+                </svg>
+            </button>
+        </div>
+
+        <div class="backup-privacy-bar">
+            <label class="backup-switch" for="toggle-backup-enabled">
+                <input type="checkbox" id="toggle-backup-enabled" class="window-checkbox" checked>
+                <span>排布时自动加密备份（Windows DPAPI 仅本机账户可读）</span>
+            </label>
+            <button type="button" class="btn btn-wipe" id="btn-clear-backup"
+                    title="零字节覆写并彻底删除本地备份文件">彻底清空</button>
+        </div>
+
+        <div class="backup-bulk-actions" id="backup-bulk-actions" hidden>
+            <button type="button" class="btn btn-cta btn-sm" id="btn-reopen-all-backup">隐私重开全部链接</button>
+            <button type="button" class="btn btn-quiet-bordered btn-sm" id="btn-copy-all-codes">复制全部编号</button>
+        </div>
+
+        <div class="backup-list-scroll" id="backup-list-container">
+            <p class="empty-state">暂无本地加密备份记录</p>
+        </div>
+    </dialog>
+
+    <!-- 页面内提示对话框 -->
+    <dialog id="notice-dialog" closedby="any" aria-labelledby="notice-title">
+        <h1 class="dialog-title" id="notice-title">提示</h1>
+        <p class="dialog-message" id="notice-message"></p>
+        <form method="dialog" class="dialog-actions">
+            <button type="submit" class="btn btn-cta" value="ok" autofocus>知道了</button>
+        </form>
+    </dialog>
+
+    <script src="app.js"></script>
+</body>
+</html>
