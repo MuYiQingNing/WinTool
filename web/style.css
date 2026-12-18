@@ -186,6 +186,15 @@ label,
     white-space: nowrap;
 }
 
+.title-version {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
 .title-bar-right {
     display: flex;
     align-items: center;
@@ -317,7 +326,7 @@ body.is-collapsed .action-bar {
 .action-bar-controls {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     flex-shrink: 0;
 }
 
@@ -326,6 +335,99 @@ body.is-collapsed .action-bar {
     height: 18px;
     background: var(--border-subtle);
     margin: 0 2px;
+}
+
+/* 快捷动作栏一键音量胶囊（基于 Native Range 滑块与进度渐变填充） */
+.volume-capsule {
+    height: 32px;
+    padding: 0 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 9px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    transition: border-color 150ms var(--ease), background-color 150ms var(--ease);
+}
+
+.volume-capsule:hover,
+.volume-capsule:focus-within {
+    border-color: var(--border-strong);
+    background: var(--bg-hover);
+}
+
+.volume-range {
+    --slider-track-size: 5px;
+    --slider-thumb-size: 13px;
+    --slider-track-color: #7EA8A3;
+    --slider-fill-color: var(--primary);
+    --slider-thumb-color: var(--primary-strong);
+    --slider-direction: to right;
+    --attr-min: 0;
+    --attr-max: 100;
+    --control-value: 100;
+    --slider-progress: calc(
+        progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%
+    );
+
+    -webkit-appearance: none;
+    appearance: none;
+    inline-size: 64px;
+    block-size: 28px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+}
+
+@supports not (opacity: progress(1, 0, 100)) {
+    .volume-range {
+        --slider-progress: calc(
+            (var(--control-value) - var(--attr-min)) /
+            (var(--attr-max) - var(--attr-min)) * 100%
+        );
+    }
+}
+
+.volume-range::-webkit-slider-runnable-track {
+    block-size: var(--slider-track-size);
+    border: 0;
+    border-radius: 999px;
+    background: linear-gradient(
+        var(--slider-direction),
+        var(--slider-fill-color) var(--slider-progress),
+        var(--slider-track-color) var(--slider-progress)
+    );
+}
+
+.volume-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    inline-size: var(--slider-thumb-size);
+    block-size: var(--slider-thumb-size);
+    margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+    border-radius: 50%;
+    background: var(--slider-thumb-color);
+    border: 2px solid #FFFFFF;
+    box-shadow: 0 1px 3px rgba(15, 61, 58, 0.25);
+    cursor: pointer;
+}
+
+.volume-range:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.volume-readout {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--primary-strong);
+    font-variant-numeric: tabular-nums;
+    width: 34px;
+    text-align: right;
+    white-space: nowrap;
 }
 
 /* 按钮体系 */
@@ -350,7 +452,7 @@ body.is-collapsed .action-bar {
 /* 活力柑橘橙主操作 CTA */
 .btn-cta {
     height: 32px;
-    padding: 0 13px;
+    padding: 0 11px;
     background: var(--cta-bg);
     color: #FFFFFF;
     font-size: 12px;
@@ -448,6 +550,57 @@ body.is-collapsed .action-bar {
     grid-template-columns: minmax(180px, 0.9fr) minmax(250px, 1.1fr);
     gap: 14px;
     align-content: start;
+}
+
+.workspace[data-orientation="vertical"] .volume-card {
+    grid-column: 1 / -1;
+}
+
+/* 左侧“一键音量”预设卡片 */
+.volume-card {
+    gap: 8px;
+    padding: 10px 12px;
+}
+
+.volume-scope-segmented {
+    padding: 2px;
+    gap: 2px;
+}
+
+.volume-scope-segmented .seg-btn {
+    padding: 3px 7px;
+    font-size: 10px;
+}
+
+.volume-presets {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 5px;
+}
+
+.preset-btn {
+    height: 26px;
+    padding: 0 4px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    border-radius: 7px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+}
+
+.preset-btn:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+    color: var(--primary-strong);
+}
+
+.preset-btn.is-active {
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--primary-strong);
 }
 
 /* 可拖动分栏分隔条 */

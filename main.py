@@ -44,6 +44,7 @@ _CURRENT_PID = os.getpid()
 # 常量配置
 # ============================================================
 APP_TITLE = "WinTool"
+APP_VERSION = "1.0.1"
 LOG_FILENAME = "error.log"
 SESSION_BACKUP_FILENAME = "session_backup.dat"
 
@@ -53,11 +54,18 @@ MEMORY_DANGER_AVAIL_GB = 1.5
 MEMORY_WARN_PERCENT = 85
 MEMORY_DANGER_PERCENT = 92
 
-# UIA 常量（读取浏览器地址栏 URL）
+# UIA 常量（读取浏览器地址栏 URL 与后台媒体按钮控制）
 UIA_CONTROL_TYPE_PROPERTY_ID = 30003
+UIA_BUTTON_CONTROL_TYPE_ID = 50000
 UIA_EDIT_CONTROL_TYPE_ID = 50004
+UIA_DOCUMENT_CONTROL_TYPE_ID = 50030
+UIA_INVOKE_PATTERN_ID = 10000
 UIA_VALUE_PATTERN_ID = 10002
+UIA_TOGGLE_PATTERN_ID = 10015
 UIA_TREE_SCOPE_DESCENDANTS = 4
+UIA_MEDIA_WAKE_WAIT_SEC = 0.45
+UIA_MAX_DOCS_PER_WINDOW = 6
+UIA_MAX_BUTTONS_PER_DOC = 120
 
 # 浏览器隐私模式启动参数映射
 BROWSER_PRIVATE_FLAGS = {
@@ -89,12 +97,12 @@ ERROR_ALREADY_EXISTS = 183
 ERROR_ACCESS_DENIED = 5
 
 # 悬浮窗尺寸（展开为左右两栏工作台，收起为紧凑悬浮控制条，均支持拖拽自由缩放）
-COLLAPSED_WIDTH = 540
+COLLAPSED_WIDTH = 640
 COLLAPSED_HEIGHT = 80
-EXPANDED_WIDTH = 760
+EXPANDED_WIDTH = 780
 EXPANDED_HEIGHT = 540
-MIN_COLLAPSED_WIDTH = 480
-MIN_EXPANDED_WIDTH = 520
+MIN_COLLAPSED_WIDTH = 560
+MIN_EXPANDED_WIDTH = 560
 MIN_EXPANDED_HEIGHT = 380
 MAX_SNAPSHOT_STACK = 10
 RESIZE_POLL_INTERVAL_SEC = 0.008
@@ -173,10 +181,80 @@ PRIVACY_MEDIA_PLACEHOLDERS = frozenset({
     "inprivate",
     "private browsing",
     "某个网站正在播放媒体",
+    "某个网站正在播放媒体内容",
+    "一个网站正在播放媒体",
     "网站正在播放媒体",
+    "网站正在播放媒体内容",
     "有網站正在播放媒體",
     "網站正在播放媒體",
+    "某個網站正在播放媒體",
+    "某個網站正在播放媒體內容",
+    "一個網站正在播放媒體",
 })
+PRIVACY_MEDIA_SUBSTRINGS = (
+    "site is playing media",
+    "正在播放媒体",
+    "正在播放媒體",
+)
+
+# 网页播放器 UIA 按钮精准语义词表（仅匹配明确的播放/暂停控件，规避“播放列表/自动播放”等误触）
+_UIA_SHORTCUT_SUFFIX_RE = re.compile(r"\s*[\(\[（【][^()\[\]（）【】]{1,12}[\)\]）】]\s*$")
+_UIA_MEDIA_PLAY_EXACT = frozenset({"play", "播放"})
+_UIA_MEDIA_PLAY_EXTENDED = frozenset({
+    "play video",
+    "play media",
+    "play audio",
+    "resume",
+    "播放视频",
+    "播放影片",
+    "播放媒体",
+    "播放音频",
+    "继续播放",
+    "开始播放",
+    "点击播放",
+})
+_UIA_MEDIA_PAUSE_EXACT = frozenset({"pause", "暂停", "暫停"})
+_UIA_MEDIA_PAUSE_EXTENDED = frozenset({
+    "pause video",
+    "pause media",
+    "pause audio",
+    "暂停视频",
+    "暂停影片",
+    "暂停媒体",
+    "暂停音频",
+    "暂停播放",
+    "暫停播放",
+})
+_UIA_MEDIA_EXCLUDE_KEYWORDS = (
+    "列表",
+    "playlist",
+    "自动",
+    "auto",
+    "循环",
+    "loop",
+    "小窗",
+    "画中画",
+    "pip",
+    "倍速",
+    "speed",
+    "下一个",
+    "上一个",
+    "next",
+    "prev",
+    "全部",
+    "all",
+    "投屏",
+    "cast",
+    "下载",
+    "download",
+    "静音",
+    "mute",
+    "设置",
+    "setting",
+    "弹幕",
+    "全屏",
+    "fullscreen",
+)
 
 # 浏览器进程名 -> Windows GSMTC SourceAppUserModelId 精确匹配标识
 BROWSER_AUMID_TOKENS = {
@@ -729,6 +807,58 @@ def _aumid_matches_browser(app_id, process_name):
     return False
 
 
+def _is_privacy_media_placeholder(media_title):
+    """判断 GSMTC 媒体标题是否为隐私/无痕模式隐藏真实标题的占位文案。"""
+    if not media_title:
+        return True
+    normalized = media_title.strip().lower().rstrip(".。!！")
+    if normalized in PRIVACY_MEDIA_PLACEHOLDERS:
+        return True
+    return any(sub in normalized for sub in PRIVACY_MEDIA_SUBSTRINGS)
+
+
+def _classify_media_button_name(raw_name):
+    """
+    将网页 UIA 按钮名称精准归类为 ('play' | 'pause' | None, score)。
+    剔除末尾快捷键提示（如 '暂停 (k)' -> '暂停'），过滤播放列表/自动播放等干扰项。
+    """
+    if not raw_name:
+        return None, 0
+    cleaned = _UIA_SHORTCUT_SUFFIX_RE.sub("", str(raw_name)).strip().lower()
+    if not cleaned or len(cleaned) > 32:
+        return None, 0
+    if any(kw in cleaned for kw in _UIA_MEDIA_EXCLUDE_KEYWORDS):
+        return None, 0
+    if cleaned in _UIA_MEDIA_PLAY_EXACT:
+        return "play", 2
+    if cleaned in _UIA_MEDIA_PAUSE_EXACT:
+        return "pause", 2
+    if cleaned in _UIA_MEDIA_PLAY_EXTENDED:
+        return "play", 1
+    if cleaned in _UIA_MEDIA_PAUSE_EXTENDED:
+        return "pause", 1
+    return None, 0
+
+
+def _invoke_uia_button(btn, uia_mod):
+    """优先调用 UIA InvokePattern，其次 TogglePattern 触发按钮点击。"""
+    try:
+        inv_pat = btn.GetCurrentPattern(UIA_INVOKE_PATTERN_ID)
+        if inv_pat:
+            inv_pat.QueryInterface(uia_mod.IUIAutomationInvokePattern).Invoke()
+            return True
+    except Exception:
+        pass
+    try:
+        tog_pat = btn.GetCurrentPattern(UIA_TOGGLE_PATTERN_ID)
+        if tog_pat:
+            tog_pat.QueryInterface(uia_mod.IUIAutomationTogglePattern).Toggle()
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _select_browser_gsmtc_sessions(session_entries, selected_titles):
     """
     从同浏览器的 GSMTC 会话中精准筛选目标会话，兼容隐私/无痕模式的占位标题。
@@ -749,7 +879,7 @@ def _select_browser_gsmtc_sessions(session_entries, selected_titles):
     named_entries = []
     placeholder_sessions = []
     for session, mtitle in session_entries:
-        is_explicit_placeholder = (not mtitle) or (mtitle in PRIVACY_MEDIA_PLACEHOLDERS)
+        is_explicit_placeholder = _is_privacy_media_placeholder(mtitle)
         is_repeated_unmatched = (
             bool(mtitle)
             and title_freq.get(mtitle, 0) >= 2
@@ -915,8 +1045,9 @@ class Api:
     # 窗口自身控制与配置
     # ----------------------------------------------------------
     def get_ui_config(self):
-        """向前端下发统一的窗口尺寸配置，避免前后端硬编码漂移。"""
+        """向前端下发统一的窗口尺寸与版本配置，避免前后端硬编码漂移。"""
         return {
+            "app_version": APP_VERSION,
             "collapsed_width": COLLAPSED_WIDTH,
             "collapsed_height": COLLAPSED_HEIGHT,
             "expanded_width": EXPANDED_WIDTH,
@@ -1388,15 +1519,16 @@ class Api:
         }
 
     # ----------------------------------------------------------
-    # 浏览器音视频播放/暂停控制（严格浏览器 GSMTC 优先 + 单窗 WM_APPCOMMAND 回退）
+    # 浏览器音视频播放/暂停控制（UIA 单窗直控优先 + GSMTC 兼容隐私模式 + 顶层 WM_APPCOMMAND 回退）
     # ----------------------------------------------------------
     def control_media(self, hwnds, action):
         """
-        一键播放/暂停选中浏览器窗口（含弹窗视频）的音视频。
-        1. 优先通过 Windows GSMTC 仅匹配选中浏览器进程的 AUMID（多会话时优先按窗口标题
-           精准匹配），直接调用 try_play_async / try_pause_async，绝不波及非浏览器应用。
-        2. 仅对未命中 GSMTC 会话的浏览器窗口，向其顶层句柄发送一次绝对 WM_APPCOMMAND
-           （避免子窗口重复冒泡），作为无 MediaSession 网页播放器的回退。
+        一键播放/暂停选中浏览器窗口（含隐私/无痕模式多窗口与弹窗视频）的音视频：
+        1. 优先通过 Windows UI Automation 定位各浏览器窗口网页文档内的播放/暂停控件并在后台直控，
+           解决 Chrome/Edge 全局仅注册单个 GSMTC 会话及隐私模式下无法区分多窗口的问题；
+           若某窗口当前按钮已处于目标状态的反向提示（如点击暂停时已显示“播放”），标记为已满足不误触。
+        2. 仅对 UIA 未识别出播放器控件的剩余窗口，走严格匹配浏览器 AUMID 的 GSMTC（支持隐私占位符）。
+        3. 仅对 GSMTC 也未命中的剩余窗口，向顶层句柄发送单次 WM_APPCOMMAND 作为最后回退。
         """
         if not hwnds:
             return {"ok": False, "reason": "empty"}
@@ -1418,29 +1550,182 @@ class Api:
         if not valid_hwnds:
             return {"ok": False, "reason": "no_valid_windows"}
 
-        gsmtc_count, matched_browsers = self._gsmtc_control_browsers(valid_hwnds, action)
+        uia_controlled, uia_satisfied = self._uia_control_browsers(valid_hwnds, action)
+        handled_set = uia_controlled | uia_satisfied
+        remaining_hwnds = [h for h in valid_hwnds if h not in handled_set]
 
-        # 仅对 GSMTC 未命中的浏览器窗口执行单次顶层 WM_APPCOMMAND 回退
+        gsmtc_count = 0
+        gsmtc_satisfied = 0
+        matched_browsers = set()
+        if remaining_hwnds:
+            gsmtc_count, gsmtc_satisfied, matched_browsers = self._gsmtc_control_browsers(
+                remaining_hwnds, action
+            )
+
+        # 仅对 UIA 与 GSMTC 均未命中的浏览器窗口执行单次顶层 WM_APPCOMMAND 回退
         fallback_count = 0
         pid_cache = {}
-        for hwnd in valid_hwnds:
+        for hwnd in remaining_hwnds:
             _pid, pname = _resolve_window_process(hwnd, pid_cache)
             if pname and pname.lower() in matched_browsers:
                 continue
             if self._send_window_media_command(hwnd, command):
                 fallback_count += 1
 
+        total_hits = (
+            len(uia_controlled)
+            + len(uia_satisfied)
+            + gsmtc_count
+            + gsmtc_satisfied
+            + fallback_count
+        )
         logger.debug(
-            "浏览器媒体控制 action=%s gsmtc=%d fallback=%d",
+            "浏览器媒体控制 action=%s uia=%d uia_ok=%d gsmtc=%d gsmtc_ok=%d fallback=%d",
             action,
+            len(uia_controlled),
+            len(uia_satisfied),
             gsmtc_count,
+            gsmtc_satisfied,
             fallback_count,
         )
         return {
-            "ok": (gsmtc_count + fallback_count) > 0,
+            "ok": total_hits > 0,
+            "uia": len(uia_controlled),
+            "uia_already": len(uia_satisfied),
             "gsmtc": gsmtc_count,
+            "gsmtc_already": gsmtc_satisfied,
             "fallback": fallback_count,
         }
+
+    def _uia_control_browsers(self, hwnds, action):
+        """
+        在后台通过 UIA 遍历每个浏览器窗口的网页 Document 节点并精准触发播放/暂停按钮。
+        返回 (成功触发控制的 hwnd 集合, 已处于目标状态无需触发的 hwnd 集合)。
+        """
+        controlled = set()
+        already_satisfied = set()
+        pid_cache = {}
+        browser_hwnds = []
+        for hwnd in hwnds:
+            _pid, pname = _resolve_window_process(hwnd, pid_cache)
+            if pname and pname.lower() in BROWSER_PROCESS_NAMES:
+                browser_hwnds.append(hwnd)
+
+        if not browser_hwnds:
+            return controlled, already_satisfied
+
+        try:
+            with _com_initialized():
+                uia_mod = comtypes.client.GetModule("UIAutomationCore.dll")
+                uia = comtypes.CoCreateInstance(
+                    uia_mod.CUIAutomation._reg_clsid_,
+                    interface=uia_mod.IUIAutomation,
+                    clsctx=comtypes.CLSCTX_INPROC_SERVER,
+                )
+                cond_doc = uia.CreatePropertyCondition(
+                    UIA_CONTROL_TYPE_PROPERTY_ID, UIA_DOCUMENT_CONTROL_TYPE_ID
+                )
+                cond_btn = uia.CreatePropertyCondition(
+                    UIA_CONTROL_TYPE_PROPERTY_ID, UIA_BUTTON_CONTROL_TYPE_ID
+                )
+
+                docs_by_hwnd = {}
+                need_retry = []
+                for hwnd in browser_hwnds:
+                    try:
+                        elem = uia.ElementFromHandle(hwnd)
+                        if not elem:
+                            continue
+                        docs = elem.FindAll(UIA_TREE_SCOPE_DESCENDANTS, cond_doc)
+                        if docs and docs.Length > 0:
+                            docs_by_hwnd[hwnd] = docs
+                        else:
+                            need_retry.append(hwnd)
+                    except Exception:
+                        continue
+
+                # 首次触达 Chromium 窗口会异步唤醒网页无障碍树，统一短等一次后复查
+                if need_retry:
+                    time.sleep(UIA_MEDIA_WAKE_WAIT_SEC)
+                    for hwnd in need_retry:
+                        try:
+                            if not win32gui.IsWindow(hwnd):
+                                continue
+                            elem = uia.ElementFromHandle(hwnd)
+                            if not elem:
+                                continue
+                            docs = elem.FindAll(UIA_TREE_SCOPE_DESCENDANTS, cond_doc)
+                            if docs and docs.Length > 0:
+                                docs_by_hwnd[hwnd] = docs
+                        except Exception:
+                            continue
+
+                for hwnd, docs in docs_by_hwnd.items():
+                    is_iconic = bool(win32gui.IsIconic(hwnd))
+                    seen_rids = set()
+                    action_candidates = []
+                    has_opposite = False
+
+                    for doc_idx in range(min(docs.Length, UIA_MAX_DOCS_PER_WINDOW)):
+                        try:
+                            doc = docs.GetElement(doc_idx)
+                            btns = doc.FindAll(UIA_TREE_SCOPE_DESCENDANTS, cond_btn)
+                            if not btns:
+                                continue
+                            for btn_idx in range(min(btns.Length, UIA_MAX_BUTTONS_PER_DOC)):
+                                try:
+                                    btn = btns.GetElement(btn_idx)
+                                    try:
+                                        rid = tuple(btn.GetRuntimeId())
+                                    except Exception:
+                                        rid = (doc_idx, btn_idx)
+                                    if rid in seen_rids:
+                                        continue
+                                    seen_rids.add(rid)
+
+                                    try:
+                                        if not btn.CurrentIsEnabled:
+                                            continue
+                                    except Exception:
+                                        pass
+
+                                    btn_action, base_score = _classify_media_button_name(
+                                        btn.CurrentName
+                                    )
+                                    if not btn_action:
+                                        continue
+
+                                    offscreen = False
+                                    try:
+                                        offscreen = bool(btn.CurrentIsOffscreen)
+                                    except Exception:
+                                        pass
+
+                                    if btn_action == action:
+                                        vis_bonus = 2 if (not offscreen or is_iconic) else 0
+                                        action_candidates.append(
+                                            (base_score + vis_bonus, btn)
+                                        )
+                                    else:
+                                        if not offscreen or is_iconic:
+                                            has_opposite = True
+                                except Exception:
+                                    continue
+                        except Exception:
+                            continue
+
+                    if action_candidates:
+                        action_candidates.sort(key=lambda item: item[0], reverse=True)
+                        for _score, target_btn in action_candidates:
+                            if _invoke_uia_button(target_btn, uia_mod):
+                                controlled.add(hwnd)
+                                break
+                    elif has_opposite:
+                        already_satisfied.add(hwnd)
+        except Exception as ex:
+            logger.debug("UIA 浏览器媒体控制初始化或扫描失败: %s", ex)
+
+        return controlled, already_satisfied
 
     @staticmethod
     def _send_window_media_command(hwnd, command):
@@ -1463,7 +1748,7 @@ class Api:
     def _gsmtc_control_browsers(self, hwnds, action):
         """
         通过 Windows GSMTC 控制选中浏览器的音视频会话。
-        返回 (成功控制的会话数, 已命中 GSMTC 的浏览器进程名集合)。
+        返回 (成功控制的会话数, 已处于目标状态的会话数, 已命中 GSMTC 的浏览器进程名集合)。
         """
         pid_cache = {}
         browser_titles = {}  # process_name_lower -> list[title_lower]
@@ -1481,7 +1766,7 @@ class Api:
             browser_titles.setdefault(pname_lower, []).append(title)
 
         if not browser_titles:
-            return 0, set()
+            return 0, 0, set()
 
         async def _run():
             try:
@@ -1492,7 +1777,7 @@ class Api:
                 manager = await GlobalSystemMediaTransportControlsSessionManager.request_async()
                 sessions = list(manager.get_sessions())
                 if not sessions:
-                    return 0, set()
+                    return 0, 0, set()
 
                 # 按浏览器进程名分组匹配到的 GSMTC 会话
                 sessions_by_browser = {b: [] for b in browser_titles}
@@ -1530,27 +1815,30 @@ class Api:
                     target_sessions.extend(selected_for_browser)
 
                 tasks = []
+                already_ok_count = 0
                 for session in target_sessions:
                     try:
                         info = session.get_playback_info()
                         controls = info.controls if info else None
                         status = info.playback_status if info else None
                         if action == "play":
-                            if (
+                            if status == 4:  # 4 = PLAYING
+                                already_ok_count += 1
+                            elif (
                                 controls
                                 and not controls.is_play_enabled
                                 and controls.is_play_pause_toggle_enabled
-                                and status != 4  # 4 = PLAYING
                             ):
                                 tasks.append(session.try_toggle_play_pause_async())
                             else:
                                 tasks.append(session.try_play_async())
                         elif action == "pause":
-                            if (
+                            if status in (3, 5):  # 3 = STOPPED, 5 = PAUSED
+                                already_ok_count += 1
+                            elif (
                                 controls
                                 and not controls.is_pause_enabled
                                 and controls.is_play_pause_toggle_enabled
-                                and status == 4  # 4 = PLAYING
                             ):
                                 tasks.append(session.try_toggle_play_pause_async())
                             else:
@@ -1558,30 +1846,30 @@ class Api:
                     except Exception as ex:
                         logger.warning("创建 GSMTC 控制任务失败: %s", ex)
 
+                ok_count = 0
                 if tasks:
                     results = await asyncio.gather(*tasks, return_exceptions=True)
                     ok_count = sum(1 for r in results if r is True)
-                    return ok_count, matched_browsers
-                return 0, matched_browsers
+                return ok_count, already_ok_count, matched_browsers
             except Exception as ex:
                 logger.error("GSMTC 浏览器媒体控制失败: %s", ex)
-                return 0, set()
+                return 0, 0, set()
 
         try:
             return asyncio.run(_run())
         except Exception as e:
             logger.error("运行异步媒体控制失败: %s", e)
-            return 0, set()
+            return 0, 0, set()
 
     # ----------------------------------------------------------
-    # 浏览器进程级静音控制（纯 WASAPI，已补齐 COM 线程初始化）
+    # 浏览器进程级静音与音量控制（纯 WASAPI，已补齐 COM 线程初始化）
     # ----------------------------------------------------------
-    def _collect_browser_targets(self, hwnds):
-        """从选中窗口句柄收集浏览器目标 (target_pids, target_names)。"""
+    def _collect_browser_targets(self, hwnds, include_all_browsers=False):
+        """从选中窗口句柄收集浏览器目标 (target_pids, target_names)；可选扩展为全部受管浏览器。"""
         pid_cache = {}
         target_pids = set()
         target_names = set()
-        for h in hwnds:
+        for h in hwnds or ():
             try:
                 hwnd = int(h)
             except Exception:
@@ -1591,6 +1879,8 @@ class Api:
                 target_pids.add(pid)
             if pname and pname.lower() in BROWSER_PROCESS_NAMES:
                 target_names.add(pname.lower())
+        if include_all_browsers:
+            target_names.update(BROWSER_PROCESS_NAMES)
         return target_pids, target_names
 
     def _iter_matching_audio_sessions(self, target_pids, target_names):
@@ -1646,17 +1936,21 @@ class Api:
             except Exception as dev_ex:
                 logger.debug("读取音频设备[%d]失败: %s", i, dev_ex)
 
-    def get_mute_state(self, hwnds):
-        """查询选中浏览器窗口所属进程在 WASAPI 中的实时静音状态。"""
-        if not hwnds:
-            return {"has_session": False, "is_muted": False}
+    def get_audio_state(self, hwnds=None, all_windows=False):
+        """查询目标浏览器窗口所属进程在 WASAPI 中的实时静音状态与平均音量（0~100）。"""
+        all_windows = bool(all_windows)
+        if not hwnds and not all_windows:
+            return {"has_session": False, "is_muted": False, "volume": 100, "count": 0}
 
-        target_pids, target_names = self._collect_browser_targets(hwnds)
+        target_pids, target_names = self._collect_browser_targets(
+            hwnds, include_all_browsers=all_windows
+        )
         if not target_pids and not target_names:
-            return {"has_session": False, "is_muted": False}
+            return {"has_session": False, "is_muted": False, "volume": 100, "count": 0}
 
         total = 0
         muted = 0
+        volumes = []
         try:
             with _com_initialized():
                 for control in self._iter_matching_audio_sessions(target_pids, target_names):
@@ -1665,12 +1959,74 @@ class Api:
                         total += 1
                         if vol.GetMute():
                             muted += 1
+                        level = float(vol.GetMasterVolume())
+                        volumes.append(max(0.0, min(1.0, level)))
                     except Exception as ex:
-                        logger.debug("查询音频会话静音状态失败: %s", ex)
+                        logger.debug("查询音频会话状态失败: %s", ex)
         except Exception as e:
-            logger.warning("查询 WASAPI 静音状态失败: %s", e)
+            logger.warning("查询 WASAPI 音频状态失败: %s", e)
 
-        return {"has_session": total > 0, "is_muted": total > 0 and muted == total}
+        avg_vol = round(sum(volumes) / len(volumes) * 100) if volumes else 100
+        return {
+            "has_session": total > 0,
+            "is_muted": total > 0 and muted == total,
+            "volume": max(0, min(100, int(avg_vol))),
+            "count": total,
+        }
+
+    def get_mute_state(self, hwnds):
+        """查询选中浏览器窗口所属进程在 WASAPI 中的实时静音状态。"""
+        state = self.get_audio_state(hwnds, all_windows=False)
+        return {"has_session": state["has_session"], "is_muted": state["is_muted"]}
+
+    def set_volume(self, hwnds, volume_percent, all_windows=False):
+        """通过 WASAPI 一键调节目标浏览器窗口（或全部浏览器窗口）的会话音量（0~100）。"""
+        all_windows = bool(all_windows)
+        if not hwnds and not all_windows:
+            return {"ok": False, "count": 0, "volume": 100, "muted": False, "reason": "empty"}
+
+        try:
+            vol_pct = max(0, min(100, int(round(float(volume_percent)))))
+        except (TypeError, ValueError):
+            return {"ok": False, "count": 0, "volume": 100, "muted": False, "reason": "invalid_volume"}
+
+        target_pids, target_names = self._collect_browser_targets(
+            hwnds, include_all_browsers=all_windows
+        )
+        if not target_pids and not target_names:
+            return {"ok": False, "count": 0, "volume": vol_pct, "muted": False, "reason": "no_targets"}
+
+        vol_float = vol_pct / 100.0
+        updated = 0
+        muted_after = 0
+        try:
+            with _com_initialized():
+                for control in self._iter_matching_audio_sessions(target_pids, target_names):
+                    try:
+                        vol = control.SimpleAudioVolume
+                        vol.SetMasterVolume(vol_float, None)
+                        if vol_pct > 0 and vol.GetMute():
+                            vol.SetMute(False, None)
+                        if vol.GetMute():
+                            muted_after += 1
+                        updated += 1
+                    except Exception as ex:
+                        logger.warning("WASAPI SetMasterVolume 失败: %s", ex)
+        except Exception as e:
+            logger.error("WASAPI 音量调节发生错误: %s", e)
+
+        logger.debug(
+            "WASAPI 音量调节 volume=%d%% all=%s count=%d",
+            vol_pct,
+            all_windows,
+            updated,
+        )
+        return {
+            "ok": updated > 0,
+            "count": updated,
+            "volume": vol_pct,
+            "muted": updated > 0 and muted_after == updated,
+        }
 
     def toggle_mute(self, hwnds, mute):
         """通过 WASAPI 对所有选中浏览器进程及其音频渲染会话设置静音/取消静音。"""

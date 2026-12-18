@@ -9,12 +9,12 @@ const DEFAULT_SIDEBAR_H = 224;
 const NARROW_AUTO_VERTICAL_PX = 580;
 
 const uiConfig = {
-    collapsedWidth: 540,
+    collapsedWidth: 640,
     collapsedHeight: 80,
-    expandedWidth: 760,
+    expandedWidth: 780,
     expandedHeight: 540,
-    minCollapsedWidth: 480,
-    minExpandedWidth: 520,
+    minCollapsedWidth: 560,
+    minExpandedWidth: 560,
     minExpandedHeight: 380,
 };
 
@@ -54,6 +54,8 @@ const state = {
     sidebarW: DEFAULT_SIDEBAR_W,
     sidebarH: DEFAULT_SIDEBAR_H,
     isMuted: false,               // 当前受控目标在 WASAPI 中的静音态
+    volume: 100,                  // 当前音量百分比 (0 - 100)
+    volumeScope: 'all',           // 'all' (全部窗口) | 'selected' (仅受控窗口)
     isPanelExpanded: true,        // 默认展开工作台
     searchQuery: '',              // 搜索过滤关键词
     lastRenderedSignature: '',    // 差量渲染签名
@@ -66,7 +68,11 @@ let pollTimerId = null;
 let isRefreshingWindows = false;
 let isClosingConfirmOpen = false;
 let isWindowResizing = false;
+let isAdjustingVolume = false;
 let muteSyncToken = 0;
+let volumeThrottleTimer = null;
+let pendingVolumeCommit = null;
+let volumeWheelCommitTimer = null;
 
 // DOM 引用
 const DOM = {
@@ -78,10 +84,16 @@ const DOM = {
     btnPause: document.getElementById('btn-pause'),
     btnMute: document.getElementById('btn-mute'),
     muteIcon: document.getElementById('mute-icon'),
+    volumeCapsule: document.getElementById('volume-capsule'),
+    inputVolume: document.getElementById('input-volume'),
+    volumeValue: document.getElementById('volume-value'),
+    volumeScopeSegmented: document.getElementById('volume-scope-segmented'),
+    volumePresets: document.getElementById('volume-presets'),
     btnClose: document.getElementById('btn-close'),
     btnTogglePanel: document.getElementById('btn-toggle-panel'),
     btnToggleOrientation: document.getElementById('btn-toggle-orientation'),
     orientationIcon: document.getElementById('orientation-icon'),
+    appVersionBadge: document.getElementById('app-version-badge'),
     memoryPill: document.getElementById('memory-pill'),
     btnToggleAllMonitors: document.getElementById('btn-toggle-all-monitors'),
     configPanel: document.getElementById('config-panel'),
@@ -173,6 +185,9 @@ function loadSavedPrefs() {
         if (typeof prefs.backupEnabled === 'boolean') {
             state.backupEnabled = prefs.backupEnabled;
         }
+        if (prefs.volumeScope === 'all' || prefs.volumeScope === 'selected') {
+            state.volumeScope = prefs.volumeScope;
+        }
         return prefs;
     } catch {
         return null;
@@ -192,6 +207,7 @@ function savePrefs() {
             expandedHeight: Math.round(uiConfig.expandedHeight),
             collapsedWidth: Math.round(uiConfig.collapsedWidth),
             backupEnabled: state.backupEnabled,
+            volumeScope: state.volumeScope,
         }));
     } catch {
         // 忽略受限存储环境异常
@@ -223,6 +239,8 @@ if (hasPyWebViewApi()) {
         loadSavedPrefs();
         applyUiLayout();
         applyTilingModeUI();
+        applyVolumeScopeUI();
+        updateVolumeUI();
         renderDummyData();
     };
     if (document.readyState === 'loading') {
@@ -241,6 +259,8 @@ async function initApp() {
     const saved = loadSavedPrefs();
     applyUiLayout();
     applyTilingModeUI();
+    applyVolumeScopeUI();
+    updateVolumeUI();
     DOM.toggleBackupEnabled.checked = state.backupEnabled;
 
     if (saved && Number.isFinite(saved.expandedWidth) && Number.isFinite(saved.expandedHeight)) {
@@ -305,6 +325,24 @@ function setupEventListeners() {
     DOM.btnMute.addEventListener('click', muteSelected);
     DOM.btnClose.addEventListener('click', closeSelected);
 
+    DOM.inputVolume.addEventListener('pointerdown', () => {
+        isAdjustingVolume = true;
+    });
+    DOM.inputVolume.addEventListener('input', (e) => {
+        isAdjustingVolume = true;
+        applyVolume(parseInt(e.target.value, 10), { commit: false });
+    });
+    DOM.inputVolume.addEventListener('change', (e) => {
+        isAdjustingVolume = false;
+        applyVolume(parseInt(e.target.value, 10), { commit: true });
+    });
+    window.addEventListener('pointerup', () => {
+        isAdjustingVolume = false;
+    });
+    DOM.volumeCapsule.addEventListener('wheel', handleVolumeWheel, { passive: false });
+    DOM.volumeScopeSegmented.addEventListener('click', handleVolumeScopeClick);
+    DOM.volumePresets.addEventListener('click', handleVolumePresetClick);
+
     DOM.selectRows.addEventListener('change', renderLayoutPreview);
     DOM.selectCols.addEventListener('change', renderLayoutPreview);
     DOM.inputMainRatio.addEventListener('input', (e) => {
@@ -353,6 +391,9 @@ async function loadUiConfig() {
     try {
         const cfg = await callApi('get_ui_config', [], () => null);
         if (!cfg || typeof cfg !== 'object') return;
+        if (typeof cfg.app_version === 'string' && cfg.app_version.trim() && DOM.appVersionBadge) {
+            DOM.appVersionBadge.textContent = `v${cfg.app_version.trim()}`;
+        }
         if (Number.isFinite(cfg.collapsed_width)) uiConfig.collapsedWidth = cfg.collapsed_width;
         if (Number.isFinite(cfg.collapsed_height)) uiConfig.collapsedHeight = cfg.collapsed_height;
         if (Number.isFinite(cfg.expanded_width)) uiConfig.expandedWidth = cfg.expanded_width;
@@ -1529,26 +1570,195 @@ function pauseSelected() {
 }
 
 function syncMuteState() {
+    syncAudioState();
+}
+
+function syncAudioState() {
     const token = ++muteSyncToken;
     const info = getControlTargetInfo();
+    const allHwnds = state.windows.map((w) => w.hwnd);
+
     if (info.hwnds.length === 0) {
         state.isMuted = false;
         updateMuteButtonUI();
-        return;
+    } else {
+        callApi('get_audio_state', [info.hwnds, false], () => ({
+            has_session: true,
+            is_muted: state.isMuted,
+            volume: state.volume,
+        }))
+            .then((res) => {
+                if (token !== muteSyncToken || !res) return;
+                if (typeof res.is_muted === 'boolean') {
+                    state.isMuted = res.is_muted;
+                    updateMuteButtonUI();
+                }
+                if (
+                    state.volumeScope === 'selected'
+                    && !isAdjustingVolume
+                    && res.has_session
+                    && Number.isFinite(res.volume)
+                ) {
+                    state.volume = clamp(Math.round(res.volume), 0, 100);
+                    updateVolumeUI();
+                }
+            })
+            .catch((err) => console.error('同步受控音频状态异常:', err));
     }
 
-    callApi('get_mute_state', [info.hwnds], () => ({
-        has_session: true,
-        is_muted: state.isMuted,
+    if (state.volumeScope === 'all' && !isAdjustingVolume) {
+        callApi('get_audio_state', [allHwnds, true], () => ({
+            has_session: true,
+            is_muted: state.isMuted,
+            volume: state.volume,
+        }))
+            .then((res) => {
+                if (token !== muteSyncToken || isAdjustingVolume || !res) return;
+                if (res.has_session && Number.isFinite(res.volume)) {
+                    state.volume = clamp(Math.round(res.volume), 0, 100);
+                    updateVolumeUI();
+                }
+            })
+            .catch((err) => console.error('同步全局音量状态异常:', err));
+    }
+}
+
+function syncVolumeSliderVisuals(val) {
+    const slider = DOM.inputVolume;
+    slider.value = String(val);
+    slider.setAttribute('aria-valuetext', `${val}%`);
+    slider.style.setProperty('--attr-min', slider.min || '0');
+    slider.style.setProperty('--attr-max', slider.max || '100');
+    slider.style.setProperty('--control-value', String(val));
+}
+
+function updateVolumeUI() {
+    const vol = clamp(Math.round(state.volume), 0, 100);
+    state.volume = vol;
+    syncVolumeSliderVisuals(vol);
+    DOM.volumeValue.value = `${vol}%`;
+    DOM.volumePresets.querySelectorAll('.preset-btn').forEach((btn) => {
+        const presetVal = parseInt(btn.getAttribute('data-vol-preset'), 10);
+        btn.classList.toggle('is-active', presetVal === vol);
+    });
+}
+
+function applyVolumeScopeUI() {
+    DOM.volumeScopeSegmented.querySelectorAll('.seg-btn').forEach((el) => {
+        const active = el.getAttribute('data-vol-scope') === state.volumeScope;
+        el.classList.toggle('is-active', active);
+        el.setAttribute('aria-pressed', String(active));
+    });
+    const scopeHint = state.volumeScope === 'all'
+        ? '拖动或滚轮调节所有浏览器窗口音量'
+        : '拖动或滚轮调节当前受控窗口音量';
+    DOM.inputVolume.setAttribute('title', scopeHint);
+}
+
+function handleVolumeScopeClick(e) {
+    const btn = e.target.closest('[data-vol-scope]');
+    if (!btn) return;
+    const scope = btn.getAttribute('data-vol-scope');
+    if ((scope !== 'all' && scope !== 'selected') || scope === state.volumeScope) return;
+    state.volumeScope = scope;
+    applyVolumeScopeUI();
+    savePrefs();
+    syncAudioState();
+}
+
+function handleVolumePresetClick(e) {
+    const btn = e.target.closest('[data-vol-preset]');
+    if (!btn) return;
+    const presetVal = parseInt(btn.getAttribute('data-vol-preset'), 10);
+    if (!Number.isFinite(presetVal)) return;
+    animateButton(btn);
+    applyVolume(presetVal, { commit: true });
+}
+
+function handleVolumeWheel(e) {
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 5 : -5;
+    const next = clamp(state.volume + delta, 0, 100);
+    if (next === state.volume) return;
+    applyVolume(next, { commit: false });
+    clearTimeout(volumeWheelCommitTimer);
+    volumeWheelCommitTimer = setTimeout(() => {
+        applyVolume(state.volume, { commit: true });
+    }, 180);
+}
+
+function resolveVolumeTargets(commit) {
+    if (state.volumeScope === 'all') {
+        return { hwnds: state.windows.map((w) => w.hwnd), allWindows: true, valid: true };
+    }
+    const info = getControlTargetInfo();
+    if (info.hwnds.length === 0) {
+        if (commit) {
+            showNotice('请先勾选窗口，或勾选已排布的显示器后再调节音量（或切换为“全部窗口”）');
+        }
+        return { hwnds: [], allWindows: false, valid: false };
+    }
+    return { hwnds: info.hwnds, allWindows: false, valid: true };
+}
+
+function dispatchVolumeToBackend(vol, commit) {
+    const target = resolveVolumeTargets(commit);
+    if (!target.valid) return;
+
+    callApi('set_volume', [target.hwnds, vol, target.allWindows], () => ({
+        ok: true,
+        count: 1,
+        volume: vol,
+        muted: false,
     }))
         .then((res) => {
-            if (token !== muteSyncToken) return;
-            if (res && typeof res.is_muted === 'boolean') {
-                state.isMuted = res.is_muted;
+            if (!res || !res.ok) {
+                if (commit) {
+                    showNotice('当前目标浏览器窗口暂无活跃音频会话（请先播放一次音频）');
+                }
+                return;
+            }
+            if (typeof res.muted === 'boolean') {
+                state.isMuted = res.muted;
                 updateMuteButtonUI();
             }
         })
-        .catch((err) => console.error('同步静音状态异常:', err));
+        .catch((err) => {
+            console.error('音量调节异常:', err);
+            if (commit) {
+                showNotice('音量调节失败，请稍后重试');
+            }
+        });
+}
+
+function applyVolume(volPercent, { commit = false } = {}) {
+    const vol = clamp(Math.round(Number.isFinite(volPercent) ? volPercent : state.volume), 0, 100);
+    state.volume = vol;
+    updateVolumeUI();
+
+    if (commit) {
+        if (volumeThrottleTimer) {
+            clearTimeout(volumeThrottleTimer);
+            volumeThrottleTimer = null;
+        }
+        pendingVolumeCommit = null;
+        dispatchVolumeToBackend(vol, true);
+        return;
+    }
+
+    if (!volumeThrottleTimer) {
+        dispatchVolumeToBackend(vol, false);
+        volumeThrottleTimer = setTimeout(() => {
+            volumeThrottleTimer = null;
+            if (pendingVolumeCommit !== null) {
+                const queued = pendingVolumeCommit;
+                pendingVolumeCommit = null;
+                dispatchVolumeToBackend(queued, false);
+            }
+        }, 45);
+    } else {
+        pendingVolumeCommit = vol;
+    }
 }
 
 function muteSelected() {

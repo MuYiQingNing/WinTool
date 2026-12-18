@@ -23,6 +23,7 @@
                 </span>
                 <h1 class="title-wordmark">WinTool</h1>
                 <span class="title-caption">浏览器分屏</span>
+                <span class="title-version" id="app-version-badge">v1.0.1</span>
             </div>
             <div class="title-bar-right">
                 <span class="memory-pill" id="memory-pill" data-level="normal"
@@ -84,7 +85,7 @@
                     </svg>
                 </button>
 
-                <div class="toolbar-sep" aria-hidden="true"></div>
+                <span class="toolbar-sep" role="separator" aria-orientation="vertical" aria-hidden="true"></span>
 
                 <button type="button" class="btn btn-tool" id="btn-play"
                         aria-label="播放选中浏览器媒体" title="播放">
@@ -110,7 +111,16 @@
                     </svg>
                 </button>
 
-                <div class="toolbar-sep" aria-hidden="true"></div>
+                <div class="volume-capsule" id="volume-capsule" role="group" aria-label="一键调节窗口音量">
+                    <label for="input-volume" class="visually-hidden">窗口音量</label>
+                    <input type="range" id="input-volume" class="volume-range"
+                           min="0" max="100" step="5" value="100"
+                           aria-label="一键调节窗口音量" aria-valuetext="100%"
+                           title="拖动或滚轮调节窗口音量">
+                    <output id="volume-value" class="volume-readout" for="input-volume">100%</output>
+                </div>
+
+                <span class="toolbar-sep" role="separator" aria-orientation="vertical" aria-hidden="true"></span>
 
                 <button type="button" class="btn btn-tool btn-danger" id="btn-close"
                         aria-label="关闭选中窗口" title="批量关闭选中窗口">
@@ -121,7 +131,7 @@
                     </svg>
                 </button>
 
-                <div class="toolbar-sep" aria-hidden="true"></div>
+                <span class="toolbar-sep" role="separator" aria-orientation="vertical" aria-hidden="true"></span>
 
                 <button type="button" class="btn btn-tool" id="btn-toggle-panel"
                         aria-label="收起工作台" title="收起为悬浮条"
@@ -147,6 +157,26 @@
                     </div>
                     <div class="monitors-list" id="monitors-container">
                         <p class="empty-state">检测显示器中</p>
+                    </div>
+                </section>
+
+                <section class="sidebar-group sidebar-card volume-card" id="volume-card" aria-labelledby="volume-heading">
+                    <div class="group-header">
+                        <h2 class="group-title" id="volume-heading">一键音量</h2>
+                        <div class="segmented volume-scope-segmented" id="volume-scope-segmented"
+                             role="group" aria-label="音量调节作用范围">
+                            <button type="button" class="seg-btn is-active" data-vol-scope="all" aria-pressed="true"
+                                    title="同时调节所有已打开浏览器窗口的音量">全部窗口</button>
+                            <button type="button" class="seg-btn" data-vol-scope="selected" aria-pressed="false"
+                                    title="仅调节当前勾选或受控显示器已排布窗口的音量">仅受控</button>
+                        </div>
+                    </div>
+                    <div class="volume-presets" id="volume-presets" role="group" aria-label="常用音量预设">
+                        <button type="button" class="btn preset-btn" data-vol-preset="0">0%</button>
+                        <button type="button" class="btn preset-btn" data-vol-preset="25">25%</button>
+                        <button type="button" class="btn preset-btn" data-vol-preset="50">50%</button>
+                        <button type="button" class="btn preset-btn" data-vol-preset="75">75%</button>
+                        <button type="button" class="btn preset-btn is-active" data-vol-preset="100">100%</button>
                     </div>
                 </section>
 
